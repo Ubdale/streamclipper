@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>StreamClipper</title>
+<style>
+:root{--bg:#f3f5f4;--card:#fff;--ink:#14211d;--mute:#5b6b65;--line:#d6deda;--go:#0b6b4f;--go-ink:#fff;--warn:#8a4b00;--warn-bg:#fdf0dc;--bad:#a3261d;--bad-bg:#fbe7e5;--ok-bg:#def1e9}
+@media(prefers-color-scheme:dark){:root{--bg:#0f1513;--card:#18211e;--ink:#e8efec;--mute:#9caca5;--line:#2c3934;--go:#4cc79c;--go-ink:#06251a;--warn:#f0b866;--warn-bg:#33260f;--bad:#f39a92;--bad-bg:#371a18;--ok-bg:#153529}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,sans-serif}
+main{max-width:1080px;margin:0 auto;padding:28px 20px 80px}
+header{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:28px}
+h1{font-size:20px;margin:0}h2{font-size:18px;margin:0;overflow-wrap:anywhere}h3{font-size:16px;margin:26px 0 4px}
+button,.btn{font:inherit;font-weight:600;border:1px solid var(--line);background:var(--card);color:var(--ink);border-radius:8px;padding:9px 14px;cursor:pointer;text-decoration:none;display:inline-block}
+button.go,.btn.go{background:var(--go);border-color:var(--go);color:var(--go-ink)}
+button:disabled{opacity:.55;cursor:default}
+button.link{border:0;background:none;padding:4px 0;color:var(--mute);font-weight:500;text-decoration:underline}
+:focus-visible{outline:3px solid var(--go);outline-offset:2px}
+input,textarea{font:inherit;color:inherit;background:var(--card);border:1px solid var(--line);border-radius:8px;padding:10px 12px;width:100%}
+#add{display:flex;gap:10px}#add input{font-size:18px;padding:14px 16px}#add button{padding:0 26px;white-space:nowrap}
+.note{color:var(--mute);font-size:14px;margin:6px 0}
+#msg{color:var(--bad);min-height:24px;margin:8px 0}
+.setup{background:var(--warn-bg);color:var(--warn);border-radius:10px;padding:12px 16px;margin:4px 0 20px}
+.job{border-top:1px solid var(--line);padding:22px 0}
+.top{display:flex;justify-content:space-between;gap:16px;align-items:flex-start;flex-wrap:wrap}
+.bar{height:6px;background:var(--line);border-radius:3px;margin:12px 0 4px;overflow:hidden}.bar i{display:block;height:100%;background:var(--go);transition:width .5s}
+.box{border-radius:10px;padding:12px 16px;margin:12px 0;overflow-wrap:anywhere}.box.warn{background:var(--warn-bg)}.box.bad{background:var(--bad-bg);color:var(--bad)}.box p{margin:0 0 10px}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:18px;margin-top:16px}
+.clip video{width:100%;aspect-ratio:9/16;background:#000;border-radius:10px;display:block}
+.clip b{display:block;margin:8px 0 4px;line-height:1.3;overflow-wrap:anywhere}
+.tag{display:inline-block;font-size:13px;border-radius:6px;padding:2px 8px;margin:0 4px 4px 0;background:var(--line)}
+.tag.ok{background:var(--ok-bg);color:var(--go)}.tag.warn{background:var(--warn-bg);color:var(--warn)}.tag.bad{background:var(--bad-bg);color:var(--bad)}
+.acts{display:flex;gap:14px}
+.empty{color:var(--mute);padding:50px 0;border-top:1px solid var(--line)}
+dialog{border:0;border-radius:14px;background:var(--bg);color:var(--ink);width:min(640px,94vw);max-height:90vh;padding:24px}
+dialog::backdrop{background:#0008}
+label{display:block;margin:12px 0;font-weight:600}label input,label textarea{margin-top:5px;font-weight:400}
+label.ck{display:flex;gap:10px;align-items:center;font-weight:500}label.ck input{width:auto;margin:0}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:0 16px}
+code{background:var(--line);border-radius:5px;padding:2px 6px;font-size:14px;overflow-wrap:anywhere}
+@media(max-width:560px){#add{flex-direction:column}#add button{padding:13px}.two{grid-template-columns:1fr}.grid{grid-template-columns:1fr 1fr;gap:12px}}
+</style>
+</head>
+<body>
+<main>
+<header><h1>StreamClipper</h1><button id="open">Accounts and settings</button></header>
+<form id="add"><input id="url" type="url" required aria-label="Stream link" placeholder="Paste a stream link"><button class="go">Make clips</button></form>
+<div id="msg" role="alert"></div>
+<div id="setup"></div>
+<div id="jobs"></div>
+</main>
+<dialog id="dlg">
+<div class="top"><h2>Accounts and settings</h2><button id="close">Close</button></div>
+<h3>YouTube</h3><div id="yt"></div>
+<h3>Instagram</h3><div id="ig"></div>
+<form id="set">
+<h3>Channels I may clip</h3>
+<p class="note">One channel link per line. Streams from these channels, and from your connected YouTube channel, post by themselves. Only add channels that are yours or have given you permission.</p>
+<textarea name="permitted" rows="4" aria-label="Channels I may clip" placeholder="https://www.twitch.tv/yourchannel"></textarea>
+<h3>Clips</h3>
+<div class="two">
+<label>Clips per stream<input type="number" name="clips_per_stream" min="1" max="20"></label>
+<label>Hours between posts<input type="number" name="hours_between_posts" min="0" max="168" step="0.5"></label>
+<label>Shortest clip, seconds<input type="number" name="min_len" min="8" max="60"></label>
+<label>Longest clip, seconds<input type="number" name="max_len" min="15" max="90"></label>
+<label>Live streams: minutes to record<input type="number" name="live_minutes" min="5" max="720"></label>
+<label>Minutes to wait for YouTube's checks<input type="number" name="check_minutes" min="5" max="1440"></label>
+</div>
+<label>Hashtags<input name="hashtags"></label>
+<label>Spoken language code, blank to detect<input name="language" placeholder="ur, en, hi" maxlength="5"></label>
+<label class="ck"><input type="checkbox" name="auto_publish">Post automatically</label>
+<label class="ck"><input type="checkbox" name="avoid_music">Prefer moments without background music</label>
+<label class="ck"><input type="checkbox" name="made_for_kids">These clips are made for kids</label>
+<h3>Better titles (optional)</h3>
+<p class="note">A free Gemini API key lets AI rank the moments and write titles. Clip transcripts are sent to Google. Without a key, everything still works on your server.</p>
+<label>Gemini API key<input type="password" name="gemini_key" autocomplete="off"></label>
+<p id="saved" class="note" role="status"></p><button class="go">Save settings</button>
+</form>
+</dialog>
+<script>
+const $=s=>document.querySelector(s);let S,last='';
+function el(t,p={},...k){const e=Object.assign(document.createElement(t),p);e.append(...k.filter(x=>x!=null));return e}
+async function api(m,u,b){const r=await fetch(u,{method:m,headers:{'X-Clipper':'1','Content-Type':'application/json'},body:b&&JSON.stringify(b)});const j=await r.json().catch(()=>({}));if(!r.ok)throw Error(typeof j.detail=='string'?j.detail:'Something went wrong ('+r.status+')');return j}
+async function act(f,out='#msg'){try{$(out).textContent='';await f();await load()}catch(e){$(out).textContent=e.message}}
+const btn=(t,f,c='')=>el('button',{type:'button',className:c,textContent:t,onclick:async e=>{const b=e.target;b.disabled=true;await f();b.disabled=false}});
+const YT={uploading:['Uploading to YouTube',''],checking:['YouTube is checking it',''],public:['On YouTube','ok'],blocked:['Blocked by YouTube','bad'],error:['YouTube failed','bad']};
+const IG={uploading:['Posting to Instagram',''],processing:['Instagram is processing it',''],public:['On Instagram','ok'],blocked:['Not sent to Instagram','bad'],error:['Instagram failed','bad']};
+function clip(c){
+ const tags=el('div');
+ for(const [m,k] of [[YT,'yt'],[IG,'ig']]){const x=m[c[k+'_state']];if(x)tags.append(el('span',{className:'tag '+x[1],textContent:x[0]}))}
+ if(c.yt_state=='waiting'&&c.ig_state=='waiting')tags.append(el('span',{className:'tag',textContent:c.publish_at?(S.settings.has_yt_refresh||S.settings.has_ig_token?'Posts '+(c.publish_at<S.now?'now':new Date(c.publish_at*1e3).toLocaleString([],{weekday:'short',hour:'numeric',minute:'2-digit'})):'Waiting for an account'):'Not scheduled'}));
+ if(c.music)tags.append(el('span',{className:'tag warn',textContent:'Background music',title:'Music is the most common cause of claims'}));
+ const err=c.yt_error||c.ig_error;
+ return el('div',{className:'clip'},el('video',{src:`/media/${c.token}.mp4`,poster:`/media/${c.token}.jpg`,controls:true,preload:'none',playsInline:true}),
+  el('b',{textContent:c.title}),tags,err?el('p',{className:'note',textContent:err}):null,
+  el('div',{className:'acts'},el('a',{className:'note',href:`/media/${c.token}.mp4`,download:`clip-${c.id}.mp4`,textContent:'Download'}),
+   c.yt_state=='error'||c.ig_state=='error'?btn('Retry',()=>act(()=>api('POST',`/api/clips/${c.id}/retry`)),'link'):null,
+   btn('Delete',()=>act(()=>api('DELETE',`/api/clips/${c.id}`)),'link')));
+}
+function job(j){
+ const cs=S.clips.filter(c=>c.job_id==j.id),d=el('section',{className:'job'});
+ const canPub=j.status=='done'&&cs.some(c=>!c.publish_at);
+ d.append(el('div',{className:'top'},el('div',{},el('h2',{textContent:j.title||j.url}),el('div',{className:'note',textContent:j.channel||''})),
+  j.status=='failed'?btn('Try again',()=>act(()=>api('POST',`/api/jobs/${j.id}/retry`))):canPub?btn('Post these clips',()=>act(()=>api('POST',`/api/jobs/${j.id}/publish`)),'go'):null));
+ if(j.status=='queued'||j.status=='running')d.append(el('div',{className:'bar'},el('i',{style:`width:${j.progress}%`})),el('div',{className:'note',textContent:j.step}));
+ if(j.status=='failed')d.append(el('div',{className:'box bad',textContent:j.error}));
+ if(j.status=='needs_ok')d.append(el('div',{className:'box warn'},el('p',{textContent:"This channel isn't on your list, so nothing has been posted. If the stream is yours or the owner gave you permission, confirm to post."}),btn('I have the rights, post them',()=>act(()=>api('POST',`/api/jobs/${j.id}/confirm`)),'go')));
+ if(cs.length)d.append(el('div',{className:'grid'},...cs.map(clip)));
+ return d;
+}
+function accounts(){
+ const s=S.settings,y=$('#yt'),g=$('#ig');
+ if(s.has_yt_refresh)y.replaceChildren(el('p',{textContent:'Connected: '+s.yt_channel}),btn('Disconnect',()=>act(()=>api('DELETE','/api/accounts/youtube').then(accountsSoon))));
+ else{const a=el('input',{value:s.google_client_id,placeholder:'Client ID',ariaLabel:'Google client ID'}),b=el('input',{type:'password',placeholder:s.has_google_client_secret?'Client secret (saved)':'Client secret',ariaLabel:'Google client secret',autocomplete:'off',style:'margin:8px 0'}),m=el('p',{className:'note'});
+  y.replaceChildren(el('p',{className:'note'},'Redirect address to give Google: ',el('code',{textContent:S.public_url+'/oauth/google'})),a,b,btn('Connect YouTube',async()=>{try{const o={google_client_id:a.value};if(b.value)o.google_client_secret=b.value;await api('POST','/api/settings',o);location='/oauth/google/start'}catch(e){m.textContent=e.message}},'go'),m)}
+ if(s.has_ig_token)g.replaceChildren(el('p',{textContent:'Connected: @'+s.ig_username}),btn('Disconnect',()=>act(()=>api('DELETE','/api/accounts/instagram').then(accountsSoon))));
+ else{const a=el('input',{type:'password',placeholder:'Instagram access token',ariaLabel:'Instagram access token',autocomplete:'off',style:'margin-bottom:8px'}),m=el('p',{className:'note'});
+  g.replaceChildren(a,btn('Connect Instagram',async()=>{try{await api('POST','/api/instagram',{token:a.value});await load();accounts()}catch(e){m.textContent=e.message}},'go'),m)}
+}
+const accountsSoon=()=>setTimeout(accounts,600);
+function fill(){const s=S.settings;for(const i of $('#set').elements){if(!i.name)continue;if(i.type=='checkbox')i.checked=s[i.name];else if(i.name=='permitted')i.value=s.permitted.join('\n');else if(i.name=='gemini_key')i.placeholder=s.has_gemini_key?'Saved':'';else i.value=s[i.name]}}
+function draw(){
+ const s=S.settings,miss=[!s.has_yt_refresh&&'YouTube',!s.has_ig_token&&'Instagram'].filter(Boolean);
+ $('#setup').replaceChildren(...miss.length?[el('div',{className:'setup',textContent:`${miss.join(' and ')} not connected yet. Clips will be made, and you can connect in Accounts and settings.`})]:[]);
+ $('#jobs').replaceChildren(...S.jobs.length?S.jobs.map(job):[el('div',{className:'empty',textContent:'No streams yet. Paste a link above and the clips will show up here.'})]);
+}
+async function load(){S=await api('GET','/api/state');const k=JSON.stringify([S.jobs,S.clips,S.settings]);
+ const playing=[...document.querySelectorAll('video')].some(v=>!v.paused);if(k!==last&&!playing){last=k;draw()}}
+$('#add').onsubmit=e=>{e.preventDefault();act(async()=>{await api('POST','/api/jobs',{url:$('#url').value});$('#url').value=''})};
+$('#open').onclick=()=>{if(!S)return;accounts();fill();$('#saved').textContent='';$('#dlg').showModal()};$('#close').onclick=()=>$('#dlg').close();
+$('#set').onsubmit=async e=>{e.preventDefault();const o={};for(const i of e.target.elements){if(!i.name)continue;if(i.type=='checkbox')o[i.name]=i.checked;else if(i.name=='permitted')o.permitted=i.value.split('\n');else if(i.name=='gemini_key'){if(i.value)o.gemini_key=i.value}else o[i.name]=i.value}
+ try{await api('POST','/api/settings',o);$('#saved').textContent='Saved';load()}catch(x){$('#saved').textContent=x.message}};
+load().catch(e=>$('#msg').textContent=e.message);setInterval(()=>load().catch(()=>{}),4000);
+</script>
+</body>
+</html>
