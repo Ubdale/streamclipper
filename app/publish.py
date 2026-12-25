@@ -4,7 +4,7 @@ Order: upload to YouTube as private -> wait for YouTube's own checks -> make pub
 A clip YouTube blocks or rejects is never made public and never goes to Instagram.
 """
 import os, time
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlparse
 
 import requests
 
@@ -14,7 +14,18 @@ IG = "https://graph.instagram.com"
 IGV = f"{IG}/v25.0"
 YT = "https://www.googleapis.com/youtube/v3"
 SCOPE = "https://www.googleapis.com/auth/youtube.force-ssl"
-PUBLIC = os.environ.get("PUBLIC_URL", "http://localhost:8080").rstrip("/")
+
+
+def public_url(env):
+    """Render tells the app its real address, which often has a suffix nobody can guess beforehand.
+    That beats a missing PUBLIC_URL or a different onrender.com one, but never a custom domain."""
+    mine, render = env.get("PUBLIC_URL", "").strip().rstrip("/"), env.get("RENDER_EXTERNAL_URL", "").rstrip("/")
+    if render and (not mine or (urlparse(mine).hostname or "").endswith(".onrender.com")):
+        return render
+    return mine or "http://localhost:8080"
+
+
+PUBLIC = public_url(os.environ)
 _tok = {"v": None, "exp": 0, "for": None}
 
 
@@ -31,7 +42,8 @@ def api(method, url, **kw):
     if r.status_code >= 400:
         try:
             e = r.json().get("error")
-            msg = (e.get("message") if isinstance(e, dict) else r.json().get("error_description") or e) or r.text
+            msg = (e.get("message") if isinstance(e, dict) else r.json().get("error_description")
+                   or r.json().get("error_message") or e) or r.text
         except ValueError:
             msg = r.text
         raise ApiError(f"{r.status_code}: {str(msg)[:300]}")
@@ -114,6 +126,24 @@ def yt_check(clip, s):
 
 
 # ---------- Instagram ----------
+def ig_auth_url(state):
+    return "https://www.instagram.com/oauth/authorize?" + urlencode(dict(
+        client_id=db.settings()["ig_app_id"], redirect_uri=f"{PUBLIC}/oauth/instagram", response_type="code",
+        scope="instagram_business_basic,instagram_business_content_publish", state=state))
+
+
+def ig_login(code):
+    """Login code -> one-hour token -> 60-day token, which ig_refresh keeps renewing."""
+    s = db.settings()
+    t = api("POST", "https://api.instagram.com/oauth/access_token", data=dict(
+        client_id=s["ig_app_id"], client_secret=s["ig_app_secret"], grant_type="authorization_code",
+        redirect_uri=f"{PUBLIC}/oauth/instagram", code=code)).json()
+    t = t["data"][0] if "data" in t else t
+    ig_connect(api("GET", f"{IG}/access_token", params=dict(
+        grant_type="ig_exchange_token", client_secret=s["ig_app_secret"],
+        access_token=t["access_token"])).json()["access_token"])
+
+
 def ig_connect(token):
     me = api("GET", f"{IGV}/me", params=dict(fields="user_id,username", access_token=token)).json()
     me = me["data"][0] if "data" in me else me

@@ -1,9 +1,10 @@
 """Web panel and API."""
-import hmac, os, re, secrets, time
+import hmac, html, os, re, secrets, shutil, time
 from pathlib import Path
 from urllib.parse import urlparse
 
 from fastapi import Body, Depends, FastAPI, HTTPException, Request, Response
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
 
 from . import db, publish, worker
@@ -12,13 +13,18 @@ USERNAME = os.environ.get("APP_USERNAME", "").strip() or "admin"
 PASSWORD = os.environ.get("APP_PASSWORD", "")
 if len(PASSWORD) < 12:
     raise SystemExit("Set APP_PASSWORD to at least 12 characters")
-SECRET = ("gemini_key", "google_client_secret", "yt_refresh", "ig_token", "session_key")
+SECRET = ("gemini_key", "google_client_secret", "yt_refresh", "ig_token", "session_key", "ig_app_secret")
 COOKIE, REMEMBER, SESSION = "clipper_session", 30 * 86400, 86400
 EDITABLE = {"clips_per_stream": (1, 20), "min_len": (8, 60), "max_len": (15, 90), "hours_between_posts": (0, 168),
             "live_minutes": (5, 720), "check_minutes": (5, 1440), "language": str, "hashtags": str,
             "gemini_model": str, "gemini_key": str, "google_client_id": str, "google_client_secret": str,
+            "ig_app_id": str, "ig_app_secret": str,
             "permitted": list, "auto_publish": bool, "made_for_kids": bool, "avoid_music": bool}
+KEY_SHAPE = {"google_client_id": (re.compile(r"[\w.-]+\.apps\.googleusercontent\.com"),
+                                  "The Google client ID ends in .apps.googleusercontent.com"),
+             "ig_app_id": (re.compile(r"[0-9]{6,25}"), "The Instagram app ID is a long number")}
 app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+VIDEO = {".mp4", ".mov", ".mkv", ".webm", ".m4v", ".avi", ".ts", ".flv"}
 STATIC = Path(__file__).parent / "static"
 _states = {}
 
@@ -148,6 +154,33 @@ def add(url: str = Body(embed=True)):
     return {"id": jid}
 
 
+@app.post("/api/upload", dependencies=auth)
+async def upload(request: Request, name: str):
+    """The file is the raw request body, written straight to disk so its size never touches memory."""
+    ext = Path(name).suffix.lower()
+    if ext not in VIDEO:
+        raise HTTPException(400, "Choose a video file: " + ", ".join(sorted(x[1:] for x in VIDEO)))
+    await run_in_threadpool(worker.sweep_uploads)
+    size = request.headers.get("content-length", "")
+    if not size.isdigit() or size == "0":
+        raise HTTPException(400, "The file is empty")
+    folder = db.DATA / "uploads"
+    if int(size) + 2 * 2**30 > shutil.disk_usage(folder).free:
+        raise HTTPException(413, "Not enough free disk space on the server for this file")
+    p = folder / (secrets.token_urlsafe(24) + ext)
+    try:
+        with p.open("wb") as f:
+            async for chunk in request.stream():
+                await run_in_threadpool(f.write, chunk)
+        jid = db.insert("jobs", url=f"upload:{p.name}", title=Path(name).stem[:200], status="queued",
+                        step="Waiting its turn")
+    except BaseException:  # includes the browser going away half-way
+        p.unlink(missing_ok=True)
+        raise
+    worker.wake.set()
+    return {"id": jid}
+
+
 def _job(jid):
     return db.one("SELECT * FROM jobs WHERE id=?", jid) or _404()
 
@@ -228,6 +261,10 @@ def set_settings(body: dict = Body()):
             v = bool(v)
         else:
             v = str(v).strip()
+            if v and hmac.compare_digest(v.encode(), PASSWORD.encode()):
+                raise HTTPException(400, "Your browser filled in this panel's own password. Paste the real key instead.")
+            if v and k in KEY_SHAPE and not KEY_SHAPE[k][0].fullmatch(v):
+                raise HTTPException(400, KEY_SHAPE[k][1])
         out[k] = v
     s = {**db.settings(), **out}
     if s["min_len"] >= s["max_len"]:
@@ -236,38 +273,54 @@ def set_settings(body: dict = Body()):
     return {"ok": True}
 
 
+def _problem(msg):
+    return HTMLResponse(PAGE.format(t="Could not connect", b=f"<p>{html.escape(msg)}</p><p><a href=/>Back to the panel"
+                                    "</a></p>"), 400)
+
+
+def _start_oauth(auth_url):
+    st = secrets.token_urlsafe(24)
+    _states[st] = time.time()
+    return RedirectResponse(auth_url(st))
+
+
+def _finish_oauth(who, connect, state, code, error):
+    if time.time() - _states.pop(state, 0) > 900:
+        return _problem("This sign-in expired. Start again from the panel.")
+    if error or not code:
+        return _problem(f"{who} said: {error or 'no code'}")
+    try:
+        connect(code)
+        worker.restagger()
+    except (publish.ApiError, KeyError) as e:
+        return _problem(f"{who} did not accept it: {e}")
+    return RedirectResponse("/")
+
+
 @app.get("/oauth/google/start", dependencies=auth)
 def g_start():
     s = db.settings()
-    if not (s["google_client_id"] and s["google_client_secret"]):
-        raise HTTPException(400, "Save the Google client ID and secret first")
-    st = secrets.token_urlsafe(24)
-    _states[st] = time.time()
-    return RedirectResponse(publish.google_auth_url(st))
+    if not (KEY_SHAPE["google_client_id"][0].fullmatch(s["google_client_id"]) and s["google_client_secret"]):
+        return _problem("Save the Google client ID and secret first.")
+    return _start_oauth(publish.google_auth_url)
 
 
 @app.get("/oauth/google", dependencies=auth)
 def g_done(state: str = "", code: str = "", error: str = ""):
-    if time.time() - _states.pop(state, 0) > 900:
-        raise HTTPException(400, "This sign-in expired. Start again from the panel.")
-    if error or not code:
-        raise HTTPException(400, f"Google said: {error or 'no code'}")
-    try:
-        publish.google_connect(code)
-        worker.restagger()
-    except publish.ApiError as e:
-        raise HTTPException(400, str(e))
-    return RedirectResponse("/")
+    return _finish_oauth("Google", publish.google_connect, state, code, error)
 
 
-@app.post("/api/instagram", dependencies=auth)
-def ig(token: str = Body(embed=True)):
-    try:
-        publish.ig_connect(token.strip())
-        worker.restagger()
-    except (publish.ApiError, KeyError) as e:
-        raise HTTPException(400, f"Instagram did not accept it: {e}")
-    return {"ok": True}
+@app.get("/oauth/instagram/start", dependencies=auth)
+def ig_start():
+    s = db.settings()
+    if not (s["ig_app_id"] and s["ig_app_secret"]):
+        return _problem("Save the Instagram app ID and secret first.")
+    return _start_oauth(publish.ig_auth_url)
+
+
+@app.get("/oauth/instagram", dependencies=auth)
+def ig_done(state: str = "", code: str = "", error: str = "", error_description: str = ""):
+    return _finish_oauth("Instagram", publish.ig_login, state, code, error_description or error)
 
 
 @app.delete("/api/accounts/{which}", dependencies=auth)

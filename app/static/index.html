@@ -19,8 +19,10 @@ button.link{border:0;background:none;padding:4px 0;color:var(--mute);font-weight
 :focus-visible{outline:3px solid var(--go);outline-offset:2px}
 input,textarea{font:inherit;color:inherit;background:var(--card);border:1px solid var(--line);border-radius:8px;padding:10px 12px;width:100%}
 #add{display:flex;gap:10px}#add input{font-size:18px;padding:14px 16px}#add button{padding:0 26px;white-space:nowrap}
+#up{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-top:12px}[hidden]{display:none!important}
 .note{color:var(--mute);font-size:14px;margin:6px 0}
 #msg{color:var(--bad);min-height:24px;margin:8px 0}
+.secret{-webkit-text-security:disc}.note.bad{color:var(--bad)}ol.note{padding-left:20px}ol.note li{margin:6px 0}ol.note a{color:var(--go)}
 .setup{background:var(--warn-bg);color:var(--warn);border-radius:10px;padding:12px 16px;margin:4px 0 20px}
 .job{border-top:1px solid var(--line);padding:22px 0}
 .top{display:flex;justify-content:space-between;gap:16px;align-items:flex-start;flex-wrap:wrap}
@@ -46,6 +48,8 @@ code{background:var(--line);border-radius:5px;padding:2px 6px;font-size:14px;ove
 <main>
 <header><h1>StreamClipper</h1><div class="acts"><button id="open">Accounts and settings</button><button id="logout">Log out</button></div></header>
 <form id="add"><input id="url" type="url" required aria-label="Stream link" placeholder="Paste a stream link"><button class="go">Make clips</button></form>
+<div id="up"><button id="pick" type="button">Upload a video</button><input id="file" type="file" accept="video/*,.mkv,.flv,.ts" hidden><span id="upnote" class="note" role="status">Or use a file from this device. YouTube can't block it.</span><button id="stop" type="button" class="link" hidden>Cancel</button></div>
+<div id="upbar" class="bar" hidden><i style="width:0"></i></div>
 <div id="msg" role="alert"></div>
 <div id="setup"></div>
 <div id="jobs"></div>
@@ -74,7 +78,7 @@ code{background:var(--line);border-radius:5px;padding:2px 6px;font-size:14px;ove
 <label class="ck"><input type="checkbox" name="made_for_kids">These clips are made for kids</label>
 <h3>Better titles (optional)</h3>
 <p class="note">A free Gemini API key lets AI rank the moments and write titles. Clip transcripts are sent to Google. Without a key, everything still works on your server.</p>
-<label>Gemini API key<input type="password" name="gemini_key" autocomplete="off"></label>
+<label>Gemini API key<input class="secret" name="gemini_key" autocomplete="off" spellcheck="false"></label>
 <p id="saved" class="note" role="status"></p><button class="go">Save settings</button>
 </form>
 </dialog>
@@ -105,19 +109,36 @@ function job(j){
   j.status=='failed'?btn('Try again',()=>act(()=>api('POST',`/api/jobs/${j.id}/retry`))):canPub?btn('Post these clips',()=>act(()=>api('POST',`/api/jobs/${j.id}/publish`)),'go'):null));
  if(j.status=='queued'||j.status=='running')d.append(el('div',{className:'bar'},el('i',{style:`width:${j.progress}%`})),el('div',{className:'note',textContent:j.step}));
  if(j.status=='failed')d.append(el('div',{className:'box bad',textContent:j.error}));
- if(j.status=='needs_ok')d.append(el('div',{className:'box warn'},el('p',{textContent:"This channel isn't on your list, so nothing has been posted. If the stream is yours or the owner gave you permission, confirm to post."}),btn('I have the rights, post them',()=>act(()=>api('POST',`/api/jobs/${j.id}/confirm`)),'go')));
+ if(j.status=='needs_ok')d.append(el('div',{className:'box warn'},el('p',{textContent:(j.url.startsWith('upload:')?"Nothing has been posted.":"This channel isn't on your list, so nothing has been posted.")+" If the video is yours or the owner gave you permission, confirm to post."}),btn('I have the rights, post them',()=>act(()=>api('POST',`/api/jobs/${j.id}/confirm`)),'go')));
  if(cs.length)d.append(el('div',{className:'grid'},...cs.map(clip)));
  return d;
 }
-function accounts(){
- const s=S.settings,y=$('#yt'),g=$('#ig');
- if(s.has_yt_refresh)y.replaceChildren(el('p',{textContent:'Connected: '+s.yt_channel}),btn('Disconnect',()=>act(()=>api('DELETE','/api/accounts/youtube').then(accountsSoon))));
- else{const a=el('input',{value:s.google_client_id,placeholder:'Client ID',ariaLabel:'Google client ID'}),b=el('input',{type:'password',placeholder:s.has_google_client_secret?'Client secret (saved)':'Client secret',ariaLabel:'Google client secret',autocomplete:'off',style:'margin:8px 0'}),m=el('p',{className:'note'});
-  y.replaceChildren(el('p',{className:'note'},'Redirect address to give Google: ',el('code',{textContent:S.public_url+'/oauth/google'})),a,b,btn('Connect YouTube',async()=>{try{const o={google_client_id:a.value};if(b.value)o.google_client_secret=b.value;await api('POST','/api/settings',o);location='/oauth/google/start'}catch(e){m.textContent=e.message}},'go'),m)}
- if(s.has_ig_token)g.replaceChildren(el('p',{textContent:'Connected: @'+s.ig_username}),btn('Disconnect',()=>act(()=>api('DELETE','/api/accounts/instagram').then(accountsSoon))));
- else{const a=el('input',{type:'password',placeholder:'Instagram access token',ariaLabel:'Instagram access token',autocomplete:'off',style:'margin-bottom:8px'}),m=el('p',{className:'note'});
-  g.replaceChildren(a,btn('Connect Instagram',async()=>{try{await api('POST','/api/instagram',{token:a.value});await load();accounts()}catch(e){m.textContent=e.message}},'go'),m)}
+const link=(t,u)=>el('a',{href:u,target:'_blank',rel:'noopener',textContent:t});
+// Not type=password: browsers would fill in the panel's own login
+const secret=(p={})=>el('input',{className:'secret',autocomplete:'off',spellcheck:false,...p});
+function copy(t){const b=el('button',{type:'button',className:'link',textContent:'Copy',onclick:async()=>{try{await navigator.clipboard.writeText(t);b.textContent='Copied'}catch{b.textContent='Select it and copy'}}});return el('span',{},el('code',{textContent:t}),' ',b)}
+const P={
+ youtube:{box:'#yt',name:'YouTube',start:'/oauth/google/start',id:'google_client_id',key:'google_client_secret',idText:'Client ID (ends in .apps.googleusercontent.com)',keyText:'Client secret',
+  ok:s=>/\.apps\.googleusercontent\.com$/.test(s.google_client_id)&&s.has_google_client_secret,on:s=>s.has_yt_refresh&&s.yt_channel,steps:()=>[
+  [link('Create a Google project','https://console.cloud.google.com/projectcreate'),', then ',link('enable YouTube Data API v3','https://console.cloud.google.com/apis/library/youtube.googleapis.com'),'.'],
+  [link('Set up the sign-in screen','https://console.cloud.google.com/auth/overview'),': choose External, then press Publish app under Audience.'],
+  [link('Create a client','https://console.cloud.google.com/auth/clients/create'),' of type Web application, with this authorised redirect URI: ',copy(S.public_url+'/oauth/google')],
+  ['Paste its client ID and secret here.']]},
+ instagram:{box:'#ig',name:'Instagram',start:'/oauth/instagram/start',id:'ig_app_id',key:'ig_app_secret',idText:'Instagram app ID (a long number)',keyText:'Instagram app secret',
+  ok:s=>s.ig_app_id&&s.has_ig_app_secret,on:s=>s.has_ig_token&&'@'+s.ig_username,steps:()=>[
+  ['Your Instagram account must be a professional (Business or Creator) account.'],
+  [link('Create a Meta app','https://developers.facebook.com/apps/'),' and add Instagram, with API setup with Instagram login. Add your Instagram account to the app there.'],
+  ['Open Set up Instagram business login, then Business login settings, and add this OAuth redirect URI: ',copy(S.public_url+'/oauth/instagram')],
+  ['Paste the Instagram app ID and Instagram app secret from that same page here.']]}};
+function account(w,edit){
+ const p=P[w],s=S.settings,b=$(p.box),on=p.on(s);
+ if(on)return b.replaceChildren(el('p',{textContent:'Connected: '+on}),btn('Disconnect',()=>act(()=>api('DELETE','/api/accounts/'+w).then(accountsSoon))));
+ if(p.ok(s)&&!edit)return b.replaceChildren(el('div',{className:'acts'},btn('Connect with '+p.name,()=>{location=p.start},'go'),btn('Change app keys',()=>account(w,true),'link')));
+ const i=el('input',{value:p.ok(s)?s[p.id]:'',placeholder:p.idText,ariaLabel:p.idText,autocomplete:'off',spellcheck:false}),k=secret({placeholder:p.keyText,ariaLabel:p.keyText,style:'margin:8px 0'}),m=el('p',{className:'note bad',role:'alert'});
+ b.replaceChildren(el('p',{className:'note',textContent:`One-time setup. After this, connecting is one button that opens ${p.name}.`}),el('ol',{className:'note'},...p.steps().map(x=>el('li',{},...x))),i,k,
+  btn('Save and connect',async()=>{m.textContent='';if(!i.value.trim()||!k.value.trim()){m.textContent='Fill in both boxes';return}try{await api('POST','/api/settings',{[p.id]:i.value,[p.key]:k.value});location=p.start}catch(e){m.textContent=e.message}},'go'),m);
 }
+function accounts(){account('youtube');account('instagram')}
 const accountsSoon=()=>setTimeout(accounts,600);
 function fill(){const s=S.settings;for(const i of $('#set').elements){if(!i.name)continue;if(i.type=='checkbox')i.checked=s[i.name];else if(i.name=='permitted')i.value=s.permitted.join('\n');else if(i.name=='gemini_key')i.placeholder=s.has_gemini_key?'Saved':'';else i.value=s[i.name]}}
 function draw(){
@@ -127,6 +148,16 @@ function draw(){
 }
 async function load(){S=await api('GET','/api/state');const k=JSON.stringify([S.jobs,S.clips,S.settings]);
  const playing=[...document.querySelectorAll('video')].some(v=>!v.paused);if(k!==last&&!playing){last=k;draw()}}
+const UPNOTE=$('#upnote').textContent;
+$('#pick').onclick=()=>$('#file').click();
+$('#file').onchange=()=>{const f=$('#file').files[0];$('#file').value='';if(!f)return;
+ const x=new XMLHttpRequest(),end=m=>{$('#pick').disabled=false;$('#stop').hidden=$('#upbar').hidden=true;$('#upnote').textContent=UPNOTE;$('#msg').textContent=m;onbeforeunload=null};
+ $('#msg').textContent='';$('#pick').disabled=true;$('#stop').hidden=$('#upbar').hidden=false;$('#upbar i').style.width='0';$('#upnote').textContent='Uploading '+f.name;
+ onbeforeunload=e=>e.preventDefault();
+ x.upload.onprogress=e=>{const p=Math.floor(100*e.loaded/e.total);$('#upbar i').style.width=p+'%';$('#upnote').textContent=`Uploading ${f.name}: ${p}%`};
+ x.onload=()=>{if(x.status==200){end('');load();return}if(x.status==401){end('');location='/login';return}let m;try{m=JSON.parse(x.responseText).detail}catch{}end(typeof m=='string'?m:'The upload failed ('+x.status+')')};
+ x.onerror=()=>end('The upload was interrupted. Please try again.');x.onabort=()=>end('');$('#stop').onclick=()=>x.abort();
+ x.open('POST','/api/upload?name='+encodeURIComponent(f.name));x.setRequestHeader('X-Clipper','1');x.setRequestHeader('Content-Type','application/octet-stream');x.send(f)};
 $('#logout').onclick=()=>act(()=>api('POST','/api/logout').then(()=>{location='/login'}));
 $('#add').onsubmit=e=>{e.preventDefault();act(async()=>{await api('POST','/api/jobs',{url:$('#url').value});$('#url').value=''})};
 $('#open').onclick=()=>{if(!S)return;accounts();fill();$('#saved').textContent='';$('#dlg').showModal()};$('#close').onclick=()=>$('#dlg').close();

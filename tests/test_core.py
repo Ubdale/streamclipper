@@ -186,3 +186,81 @@ def test_login(monkeypatch):
     assert c.get("/api/state", headers={"Cookie": f"{main.COOKIE}={good}"}).status_code == 200
     monkeypatch.setattr(main, "PASSWORD", "another-password")
     assert c.get("/api/state", headers={"Cookie": f"{main.COOKIE}={good}"}).status_code == 401
+
+
+def test_upload():
+    from fastapi.testclient import TestClient
+    from app import main
+    db.run("DELETE FROM jobs")
+    c, h, folder = TestClient(main.app), {"X-Clipper": "1"}, db.DATA / "uploads"
+    assert c.post("/api/upload?name=a.mp4", content=b"x", headers=h).status_code == 401
+    c.post("/api/login", json=dict(username=main.USERNAME, password=main.PASSWORD), headers=h)
+    assert c.post("/api/upload?name=a.mp4", content=b"x").status_code == 403
+    assert c.post("/api/upload?name=a.exe", content=b"x", headers=h).status_code == 400
+    assert c.post("/api/upload?name=a.mp4", content=b"", headers=h).status_code == 400
+    assert list(folder.iterdir()) == []
+    r = c.post("/api/upload?name=../../My stream.MP4", content=b"video", headers=h)
+    job = db.one("SELECT * FROM jobs WHERE id=?", r.json()["id"])
+    p = worker.upload_path(job["url"])
+    assert job["title"] == "My stream" and p.parent == folder and p.read_bytes() == b"video"
+    import os
+    os.utime(p, (1, 1))
+    worker.sweep_uploads()
+    assert p.exists()  # still queued
+    db.update("jobs", job["id"], status="done")
+    worker.sweep_uploads()
+    assert not p.exists()
+
+
+def test_link_cannot_name_an_upload():
+    """Only the upload route may create upload: jobs."""
+    from fastapi import HTTPException
+    from app import main
+    with pytest.raises(HTTPException):
+        main.add("upload:../clipper.db")
+
+
+def test_public_url():
+    f, r = publish.public_url, "https://clipper-ab1c.onrender.com"
+    assert f({}) == "http://localhost:8080"
+    assert f(dict(PUBLIC_URL="https://clips.me.com/")) == "https://clips.me.com"
+    assert f(dict(RENDER_EXTERNAL_URL=r)) == r
+    assert f(dict(PUBLIC_URL="https://clipper.onrender.com", RENDER_EXTERNAL_URL=r)) == r
+    assert f(dict(PUBLIC_URL="https://clips.me.com", RENDER_EXTERNAL_URL=r)) == "https://clips.me.com"
+
+
+def test_connecting(monkeypatch):
+    from urllib.parse import parse_qs, urlparse
+    from fastapi.testclient import TestClient
+    from app import main
+    db.save(google_client_id="admin", google_client_secret="x", ig_token="", ig_app_id="", ig_app_secret="")
+    c, h, sent = TestClient(main.app, follow_redirects=False), {"X-Clipper": "1"}, []
+    assert c.get("/oauth/instagram/start").headers["location"] == "/login"
+    c.post("/api/login", json=dict(username=main.USERNAME, password=main.PASSWORD), headers=h)
+    save = lambda **k: c.post("/api/settings", json=k, headers=h).status_code
+    # what a browser's autofill puts in is refused
+    assert save(google_client_id="admin") == save(ig_app_id="admin") == save(ig_app_secret=main.PASSWORD) == 400
+    assert c.get("/oauth/google/start").status_code == c.get("/oauth/instagram/start").status_code == 400
+    assert save(google_client_id="1-a.apps.googleusercontent.com", google_client_secret="s") == 200
+    assert c.get("/oauth/google/start").headers["location"].startswith("https://accounts.google.com/")
+    assert save(ig_app_id="990602627938098", ig_app_secret="appsecret") == 200
+    assert "appsecret" not in c.get("/api/state").text
+    q = parse_qs(urlparse(c.get("/oauth/instagram/start").headers["location"]).query)
+    assert q["redirect_uri"] == [publish.PUBLIC + "/oauth/instagram"]
+
+    def fake(m, url, **k):
+        sent.append((m, url))
+        if "api.instagram.com" in url: return R(dict(data=[dict(access_token="short", user_id="9")]))
+        if url.endswith("/access_token"):
+            assert k["params"]["access_token"] == "short"
+            return R(dict(access_token="long", expires_in=5183944))
+        return R(dict(user_id="9", username="me"))
+    monkeypatch.setattr(publish.requests, "request", fake)
+    assert c.get("/oauth/instagram?state=forged&code=c").status_code == 400 and sent == []
+    r = c.get(f"/oauth/instagram?state={q['state'][0]}&code=c")
+    assert r.headers["location"] == "/" and len(sent) == 3
+    assert (db.settings()["ig_token"], db.settings()["ig_username"]) == ("long", "me")
+    assert c.get(f"/oauth/instagram?state={q['state'][0]}&code=c").status_code == 400  # single use
+    st = parse_qs(urlparse(c.get("/oauth/instagram/start").headers["location"]).query)["state"][0]
+    r = c.get("/oauth/instagram", params=dict(state=st, error="access_denied", error_description="<script>no"))
+    assert r.status_code == 400 and "<script>" not in r.text

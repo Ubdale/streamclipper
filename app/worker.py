@@ -10,6 +10,20 @@ def clip_path(clip):
     return db.DATA / "clips" / f"{clip['token']}.mp4"
 
 
+def upload_path(url):
+    """Uploaded files are jobs whose link is 'upload:<random name>'."""
+    return db.DATA / "uploads" / url.removeprefix("upload:") if url.startswith("upload:") else None
+
+
+def sweep_uploads():
+    """Delete uploads nobody needs. Failed ones stay two days so they can be tried again."""
+    keep = {j["url"] for j in db.q("SELECT url FROM jobs WHERE status IN ('queued','running') OR "
+                                   "(status='failed' AND created>?)", time.time() - 2 * 86400)}
+    for p in (db.DATA / "uploads").iterdir():
+        if f"upload:{p.name}" not in keep and time.time() - p.stat().st_mtime > 3600:
+            p.unlink(missing_ok=True)
+
+
 def schedule(job_id):
     """Spread a stream's clips out instead of dumping them all at once."""
     s = db.settings()
@@ -46,19 +60,25 @@ def process(job):
 
     try:
         step("Reading the link", 2)
-        info = source.probe(url)
+        upload = upload_path(url)
+        if upload and not upload.exists():
+            raise RuntimeError("The uploaded file is gone. Please upload it again.")
+        info = dict(title=job["title"]) if upload else source.probe(url)
         r = job["rights"] if job["rights"] == "confirmed" else source.rights(info, s)
         channel = info.get("channel") or info.get("uploader") or ""
-        credit = f"Source: {channel or info.get('title')} {info.get('webpage_url') or url}"
+        credit = "" if upload else f"Source: {channel or info.get('title')} {info.get('webpage_url') or url}"
         if r == "cc":
             credit += f"\nLicence: {info['license']}. Edited: shortened, reframed and captioned."
         db.update("jobs", jid, title=info.get("title"), channel=channel, rights=r, credit=credit)
 
-        local = None
+        local = upload
         if info.get("is_live"):
             step(f"Recording the live stream for {s['live_minutes']} minutes", 5)
             local = source.record_live(info, s["live_minutes"], work / "live.mkv")
-        step("Downloading the audio", 8)
+        elif not upload:
+            step("Downloading the video", 5)
+            local = source.get_video(url, info, work)
+        step("Reading the audio" if local else "Downloading the audio", 8)
         pcm = source.get_audio(url, work, local)
         step("Finding the loudest and most replayed parts", 25)
         ex = pick.loudness(pcm)
@@ -84,12 +104,15 @@ def process(job):
         if ok and s["auto_publish"]:
             schedule(jid)
         db.update("jobs", jid, status="done" if ok else "needs_ok", step="", progress=100)
+        if upload:
+            upload.unlink(missing_ok=True)
     finally:
         shutil.rmtree(work, ignore_errors=True)
 
 
 def job_loop():
     db.run("UPDATE jobs SET status='queued' WHERE status='running'")
+    sweep_uploads()
     while True:
         job = db.one("SELECT * FROM jobs WHERE status='queued' ORDER BY id LIMIT 1")
         if not job:

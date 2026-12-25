@@ -1,5 +1,5 @@
 """Getting the stream: probe, rights check, audio, and the chosen sections only."""
-import os, re, subprocess
+import os, re, shutil, subprocess
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -91,6 +91,16 @@ def record_live(info, minutes, out: Path):
     return out
 
 
+def get_video(url, info, work: Path):
+    """Shorter videos are fetched once, because every extra visit is another chance to be blocked.
+    Returns None for long ones, or when disk is tight: then only the chosen sections are fetched."""
+    if not 0 < (info.get("duration") or 0) <= 2700 or shutil.disk_usage(work).free < 6 * 2**30:
+        return None
+    with _ydl(format="bv*[height<=1080]+ba/b[height<=1080]/b", merge_output_format="mkv",
+              outtmpl=str(work / "video.%(ext)s")) as y:
+        return Path(y.extract_info(url, download=True)["requested_downloads"][0]["filepath"])
+
+
 def get_audio(url, work: Path, local=None):
     """16 kHz mono raw PCM on disk, so a ten-hour stream never has to fit in memory."""
     pcm = work / "audio.s16"
@@ -107,9 +117,9 @@ def get_audio(url, work: Path, local=None):
 def get_section(url, start, end, work: Path, name, local=None):
     """Fetch just this section of the video, cut exactly at start/end."""
     out = work / f"{name}.mp4"
-    if local:
+    if local:  # a temporary file, encoded again by render(), so speed matters and size does not
         ff("-ss", f"{start:.3f}", "-i", local, "-t", f"{end - start:.3f}", "-c:v", "libx264",
-           "-preset", "veryfast", "-crf", 18, "-c:a", "aac", "-b:a", "192k", out)
+           "-preset", "ultrafast", "-crf", 18, "-c:a", "aac", "-b:a", "192k", out)
         return out
     with _ydl(format="bv*[height<=1080]+ba/b[height<=1080]/b", merge_output_format="mp4",
               outtmpl=str(work / f"{name}.%(ext)s"), force_keyframes_at_cuts=True,
