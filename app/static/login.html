@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Log in - StreamClipper</title>
+<style>
+:root{--bg:#f3f5f4;--card:#fff;--ink:#14211d;--mute:#5b6b65;--line:#d6deda;--go:#0b6b4f;--go-ink:#fff;--bad:#a3261d}
+@media(prefers-color-scheme:dark){:root{--bg:#0f1513;--card:#18211e;--ink:#e8efec;--mute:#9caca5;--line:#2c3934;--go:#4cc79c;--go-ink:#06251a;--bad:#f39a92}}
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;display:grid;place-items:center;padding:20px;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,sans-serif}
+main{width:100%;max-width:380px}
+form{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:28px}
+h1{font-size:24px;line-height:1.2;margin:0 0 6px}
+p{margin:0 0 22px;color:var(--mute)}
+label{display:block;font-weight:600;margin-bottom:6px}
+label.ck{display:flex;gap:10px;align-items:center;font-weight:500;margin:14px 0 0;cursor:pointer}label.ck input{width:18px;height:18px;margin:0;padding:0;accent-color:var(--go)}
+.field{position:relative}
+input{font:inherit;color:inherit;background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:12px 70px 12px 12px;width:100%}
+button{font:inherit;font-weight:600;border:0;border-radius:8px;cursor:pointer}
+#show{position:absolute;right:4px;top:4px;bottom:4px;padding:0 12px;background:none;color:var(--mute);font-size:14px}
+#go{width:100%;padding:12px;background:var(--go);color:var(--go-ink)}
+#go:disabled{opacity:.6;cursor:default}
+:focus-visible{outline:3px solid var(--go);outline-offset:2px}
+#err{color:var(--bad);min-height:24px;margin:8px 0}
+footer{text-align:center;margin-top:16px;font-size:14px}footer a{color:var(--mute);margin:0 8px}
+</style>
+</head>
+<body>
+<main>
+<form id="f">
+<h1>StreamClipper</h1>
+<p>Log in to manage your clips.</p>
+<input name="username" value="owner" autocomplete="username" hidden>
+<label for="pw">Password</label>
+<div class="field"><input id="pw" type="password" autocomplete="current-password" required autofocus aria-describedby="err"><button id="show" type="button" aria-label="Show password">Show</button></div>
+<label class="ck"><input id="rem" type="checkbox">Remember me for 30 days</label>
+<div id="err" role="alert"></div>
+<button id="go">Log in</button>
+</form>
+<footer><a href="/about">About</a><a href="/privacy">Privacy policy</a></footer>
+</main>
+<script>
+const $=s=>document.querySelector(s),pw=$('#pw');
+$('#show').onclick=e=>{const on=pw.type=='password';pw.type=on?'text':'password';e.target.textContent=on?'Hide':'Show';e.target.ariaLabel=on?'Hide password':'Show password'};
+$('#f').onsubmit=async e=>{
+ e.preventDefault();$('#go').disabled=true;$('#go').textContent='Logging in...';$('#err').textContent='';
+ try{
+  const r=await fetch('/api/login',{method:'POST',headers:{'X-Clipper':'1','Content-Type':'application/json'},body:JSON.stringify({password:pw.value,remember:$('#rem').checked})});
+  if(r.ok){location='/';return}
+  $('#err').textContent=r.status==401?'Wrong password. Try again.':'Something went wrong ('+r.status+')';
+ }catch{$('#err').textContent="Can't reach the server. Try again."}
+ $('#go').disabled=false;$('#go').textContent='Log in';pw.select();
+};
+</script>
+</body>
+</html>

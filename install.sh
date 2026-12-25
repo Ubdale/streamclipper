@@ -28,7 +28,6 @@ fi
 docker compose up -d --build
 echo
 echo "Panel:    $PUBLIC_URL"
-echo "Username: anything"
 echo "Password: $APP_PASSWORD"
 if [ -z "$COMPOSE_PROFILES" ]; then
   echo

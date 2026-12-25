@@ -44,7 +44,7 @@ code{background:var(--line);border-radius:5px;padding:2px 6px;font-size:14px;ove
 </head>
 <body>
 <main>
-<header><h1>StreamClipper</h1><button id="open">Accounts and settings</button></header>
+<header><h1>StreamClipper</h1><div class="acts"><button id="open">Accounts and settings</button><button id="logout">Log out</button></div></header>
 <form id="add"><input id="url" type="url" required aria-label="Stream link" placeholder="Paste a stream link"><button class="go">Make clips</button></form>
 <div id="msg" role="alert"></div>
 <div id="setup"></div>
@@ -81,7 +81,7 @@ code{background:var(--line);border-radius:5px;padding:2px 6px;font-size:14px;ove
 <script>
 const $=s=>document.querySelector(s);let S,last='';
 function el(t,p={},...k){const e=Object.assign(document.createElement(t),p);e.append(...k.filter(x=>x!=null));return e}
-async function api(m,u,b){const r=await fetch(u,{method:m,headers:{'X-Clipper':'1','Content-Type':'application/json'},body:b&&JSON.stringify(b)});const j=await r.json().catch(()=>({}));if(!r.ok)throw Error(typeof j.detail=='string'?j.detail:'Something went wrong ('+r.status+')');return j}
+async function api(m,u,b){const r=await fetch(u,{method:m,headers:{'X-Clipper':'1','Content-Type':'application/json'},body:b&&JSON.stringify(b)});if(r.status==401)location='/login';const j=await r.json().catch(()=>({}));if(!r.ok)throw Error(typeof j.detail=='string'?j.detail:'Something went wrong ('+r.status+')');return j}
 async function act(f,out='#msg'){try{$(out).textContent='';await f();await load()}catch(e){$(out).textContent=e.message}}
 const btn=(t,f,c='')=>el('button',{type:'button',className:c,textContent:t,onclick:async e=>{const b=e.target;b.disabled=true;await f();b.disabled=false}});
 const YT={uploading:['Uploading to YouTube',''],checking:['YouTube is checking it',''],public:['On YouTube','ok'],blocked:['Blocked by YouTube','bad'],error:['YouTube failed','bad']};
@@ -127,6 +127,7 @@ function draw(){
 }
 async function load(){S=await api('GET','/api/state');const k=JSON.stringify([S.jobs,S.clips,S.settings]);
  const playing=[...document.querySelectorAll('video')].some(v=>!v.paused);if(k!==last&&!playing){last=k;draw()}}
+$('#logout').onclick=()=>act(()=>api('POST','/api/logout').then(()=>{location='/login'}));
 $('#add').onsubmit=e=>{e.preventDefault();act(async()=>{await api('POST','/api/jobs',{url:$('#url').value});$('#url').value=''})};
 $('#open').onclick=()=>{if(!S)return;accounts();fill();$('#saved').textContent='';$('#dlg').showModal()};$('#close').onclick=()=>$('#dlg').close();
 $('#set').onsubmit=async e=>{e.preventDefault();const o={};for(const i of e.target.elements){if(!i.name)continue;if(i.type=='checkbox')o[i.name]=i.checked;else if(i.name=='permitted')o.permitted=i.value.split('\n');else if(i.name=='gemini_key'){if(i.value)o.gemini_key=i.value}else o[i.name]=i.value}

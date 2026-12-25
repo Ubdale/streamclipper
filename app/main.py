@@ -3,33 +3,52 @@ import hmac, os, re, secrets, time
 from pathlib import Path
 from urllib.parse import urlparse
 
-from fastapi import Body, Depends, FastAPI, HTTPException, Request
+from fastapi import Body, Depends, FastAPI, HTTPException, Request, Response
 from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
-from fastapi.security import HTTPBasic, HTTPBasicCredentials
 
 from . import db, publish, worker
 
 PASSWORD = os.environ.get("APP_PASSWORD", "")
 if len(PASSWORD) < 12:
     raise SystemExit("Set APP_PASSWORD to at least 12 characters")
-SECRET = ("gemini_key", "google_client_secret", "yt_refresh", "ig_token")
+SECRET = ("gemini_key", "google_client_secret", "yt_refresh", "ig_token", "session_key")
+COOKIE, REMEMBER, SESSION = "clipper_session", 30 * 86400, 86400
 EDITABLE = {"clips_per_stream": (1, 20), "min_len": (8, 60), "max_len": (15, 90), "hours_between_posts": (0, 168),
             "live_minutes": (5, 720), "check_minutes": (5, 1440), "language": str, "hashtags": str,
             "gemini_model": str, "gemini_key": str, "google_client_id": str, "google_client_secret": str,
             "permitted": list, "auto_publish": bool, "made_for_kids": bool, "avoid_music": bool}
 app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
-basic = HTTPBasic(realm="StreamClipper")
 STATIC = Path(__file__).parent / "static"
 _states = {}
 
 
-def owner(request: Request, c: HTTPBasicCredentials = Depends(basic)):
-    if not hmac.compare_digest(c.password.encode(), PASSWORD.encode()):
-        time.sleep(1)
-        raise HTTPException(401, "Wrong password", {"WWW-Authenticate": 'Basic realm="StreamClipper"'})
+def _sign(expires):
+    """Changing APP_PASSWORD changes the signature, which signs every browser out."""
+    key = db.settings()["session_key"]
+    if not key:
+        key = secrets.token_urlsafe(32)
+        db.save(session_key=key)
+    return hmac.new(key.encode(), f"{expires}:{PASSWORD}".encode(), "sha256").hexdigest()
+
+
+def signed_in(request: Request):
+    expires, _, sig = request.cookies.get(COOKIE, "").partition(".")
+    return (re.fullmatch(r"[0-9]{1,12}", expires) is not None and int(expires) > time.time()
+            and hmac.compare_digest(sig.encode(), _sign(expires).encode()))
+
+
+def same_site(request: Request):
     # other sites can't set this header, so they can't act through a signed-in browser
     if request.method != "GET" and request.headers.get("x-clipper") != "1":
         raise HTTPException(403, "Missing header")
+
+
+def owner(request: Request):
+    if not signed_in(request):
+        if request.url.path.startswith("/api/"):
+            raise HTTPException(401, "Please log in")
+        raise HTTPException(303, headers={"Location": "/login"})
+    same_site(request)
 
 
 auth = [Depends(owner)]
@@ -43,7 +62,33 @@ def _start():
 
 @app.get("/", dependencies=auth)
 def index():
-    return FileResponse(STATIC / "index.html")
+    return FileResponse(STATIC / "index.html", headers={"Cache-Control": "no-store"})
+
+
+@app.get("/login")
+def login_page(request: Request):
+    if signed_in(request):
+        return RedirectResponse("/", 303)
+    return FileResponse(STATIC / "login.html", headers={"Cache-Control": "no-store"})
+
+
+@app.post("/api/login", dependencies=[Depends(same_site)])
+def login(response: Response, password: str = Body(), remember: bool = Body(False)):
+    if not hmac.compare_digest(password.encode(), PASSWORD.encode()):
+        time.sleep(1)
+        raise HTTPException(401, "Wrong password")
+    # without "remember me" the browser drops the cookie when it closes, and it ends after a day anyway
+    expires = str(int(time.time()) + (REMEMBER if remember else SESSION))
+    # Lax, not Strict: the cookie must survive the trip back from Google's sign-in
+    response.set_cookie(COOKIE, f"{expires}.{_sign(expires)}", max_age=REMEMBER if remember else None, httponly=True,
+                        samesite="lax", secure=publish.PUBLIC.startswith("https://"))
+    return {"ok": True}
+
+
+@app.post("/api/logout", dependencies=auth)
+def logout(response: Response):
+    response.delete_cookie(COOKIE)
+    return {"ok": True}
 
 
 PAGE = """<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width"><title>{t}</title>

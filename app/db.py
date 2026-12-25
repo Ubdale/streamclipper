@@ -30,7 +30,7 @@ DEFAULTS = dict(
     language="", hashtags="#shorts #clips", permitted=[], auto_publish=True, check_minutes=20,
     made_for_kids=False, avoid_music=True, gemini_key="", gemini_model="gemini-flash-latest",
     google_client_id="", google_client_secret="", yt_refresh="", yt_channel_id="", yt_channel="",
-    ig_token="", ig_user_id="", ig_username="", ig_refreshed=0)
+    ig_token="", ig_user_id="", ig_username="", ig_refreshed=0, session_key="")
 
 
 def q(sql, *a):

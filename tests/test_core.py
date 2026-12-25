@@ -152,3 +152,36 @@ def test_clip_edges():
     assert c and all(20 <= x["end"] - x["start"] <= 59 for x in c)
     assert c[0]["start"] <= 60 <= c[0]["end"]
     assert all(a["end"] <= b["start"] + 1 or b["end"] <= a["start"] + 1 for a in c for b in c if a is not b)
+
+
+def test_login(monkeypatch):
+    from fastapi.testclient import TestClient
+    from app import main
+    monkeypatch.setattr(main.time, "sleep", lambda _: None)
+    c, h = TestClient(main.app, follow_redirects=False), {"X-Clipper": "1"}
+    r = c.get("/")
+    assert (r.status_code, r.headers["location"]) == (303, "/login")
+    assert c.get("/login").status_code == 200
+    assert c.get("/api/state").status_code == 401
+    assert c.post("/api/login", json=dict(password="wrong"), headers=h).status_code == 401
+    assert c.post("/api/login", json=dict(password=main.PASSWORD)).status_code == 403
+    r = c.post("/api/login", json=dict(password=main.PASSWORD), headers=h)
+    assert r.status_code == 200 and "HttpOnly" in r.headers["set-cookie"]
+    assert "Max-Age" not in r.headers["set-cookie"]  # ends with the browser
+    assert int(c.cookies[main.COOKIE].split(".")[0]) <= time.time() + 86400
+    r = c.post("/api/login", json=dict(password=main.PASSWORD, remember=True), headers=h)
+    assert "Max-Age=2592000" in r.headers["set-cookie"]
+    assert c.get("/").status_code == 200 and c.get("/login").status_code == 303
+    r = c.get("/api/state")
+    assert r.status_code == 200 and "session_key" not in r.json()["settings"]
+    good = c.cookies[main.COOKIE]
+    assert c.post("/api/logout").status_code == 403
+    assert c.post("/api/logout", headers=h).status_code == 200
+    assert c.get("/api/state").status_code == 401
+    # forged, expired and old-password cookies are refused
+    expired = f"1.{main._sign('1')}"
+    for bad in ("9999999999.abc", "x", "9" + good, expired):
+        assert c.get("/api/state", headers={"Cookie": f"{main.COOKIE}={bad}"}).status_code == 401
+    assert c.get("/api/state", headers={"Cookie": f"{main.COOKIE}={good}"}).status_code == 200
+    monkeypatch.setattr(main, "PASSWORD", "another-password")
+    assert c.get("/api/state", headers={"Cookie": f"{main.COOKIE}={good}"}).status_code == 401
