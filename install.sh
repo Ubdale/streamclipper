@@ -18,6 +18,7 @@ if [ ! -f .env ]; then
   cat > .env <<EOF
 DOMAIN=$DOMAIN
 PUBLIC_URL=https://$DOMAIN
+APP_USERNAME=admin
 APP_PASSWORD=$(head -c 18 /dev/urandom | base64 | tr '+/' '-_')
 APP_PORT=$PORT
 WHISPER_MODEL=small
@@ -28,6 +29,7 @@ fi
 docker compose up -d --build
 echo
 echo "Panel:    $PUBLIC_URL"
+echo "Username: ${APP_USERNAME:-admin}"
 echo "Password: $APP_PASSWORD"
 if [ -z "$COMPOSE_PROFILES" ]; then
   echo

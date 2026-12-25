@@ -8,6 +8,7 @@ from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
 
 from . import db, publish, worker
 
+USERNAME = os.environ.get("APP_USERNAME", "").strip() or "admin"
 PASSWORD = os.environ.get("APP_PASSWORD", "")
 if len(PASSWORD) < 12:
     raise SystemExit("Set APP_PASSWORD to at least 12 characters")
@@ -23,12 +24,12 @@ _states = {}
 
 
 def _sign(expires):
-    """Changing APP_PASSWORD changes the signature, which signs every browser out."""
+    """Changing APP_USERNAME or APP_PASSWORD changes the signature, which signs every browser out."""
     key = db.settings()["session_key"]
     if not key:
         key = secrets.token_urlsafe(32)
         db.save(session_key=key)
-    return hmac.new(key.encode(), f"{expires}:{PASSWORD}".encode(), "sha256").hexdigest()
+    return hmac.new(key.encode(), f"{expires}:{USERNAME}:{PASSWORD}".encode(), "sha256").hexdigest()
 
 
 def signed_in(request: Request):
@@ -73,10 +74,11 @@ def login_page(request: Request):
 
 
 @app.post("/api/login", dependencies=[Depends(same_site)])
-def login(response: Response, password: str = Body(), remember: bool = Body(False)):
-    if not hmac.compare_digest(password.encode(), PASSWORD.encode()):
+def login(response: Response, username: str = Body(), password: str = Body(), remember: bool = Body(False)):
+    user_ok = hmac.compare_digest(username.strip().encode(), USERNAME.encode())
+    if not hmac.compare_digest(password.encode(), PASSWORD.encode()) or not user_ok:
         time.sleep(1)
-        raise HTTPException(401, "Wrong password")
+        raise HTTPException(401, "Wrong username or password")
     # without "remember me" the browser drops the cookie when it closes, and it ends after a day anyway
     expires = str(int(time.time()) + (REMEMBER if remember else SESSION))
     # Lax, not Strict: the cookie must survive the trip back from Google's sign-in

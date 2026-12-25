@@ -10,7 +10,7 @@ On the Linux server (4 GB RAM or more is best):
     sudo bash install.sh                  # free address made from your server's IP
     sudo bash install.sh clips.you.com    # or your own domain
 
-It prints the panel address and password. If another web server already uses ports 80/443, it changes nothing there and prints the nginx lines to add.
+It prints the panel address, username and password. To change the login, edit `APP_USERNAME` and `APP_PASSWORD` in `.env`, then run `docker compose up -d`. If another web server already uses ports 80/443, it changes nothing there and prints the nginx lines to add.
 
 ## 2. Connect YouTube (once)
 

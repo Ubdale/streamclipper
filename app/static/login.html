@@ -16,7 +16,8 @@ p{margin:0 0 22px;color:var(--mute)}
 label{display:block;font-weight:600;margin-bottom:6px}
 label.ck{display:flex;gap:10px;align-items:center;font-weight:500;margin:14px 0 0;cursor:pointer}label.ck input{width:18px;height:18px;margin:0;padding:0;accent-color:var(--go)}
 .field{position:relative}
-input{font:inherit;color:inherit;background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:12px 70px 12px 12px;width:100%}
+input{font:inherit;color:inherit;background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:12px;width:100%}
+#user{margin-bottom:16px}#pw{padding-right:70px}
 button{font:inherit;font-weight:600;border:0;border-radius:8px;cursor:pointer}
 #show{position:absolute;right:4px;top:4px;bottom:4px;padding:0 12px;background:none;color:var(--mute);font-size:14px}
 #go{width:100%;padding:12px;background:var(--go);color:var(--go-ink)}
@@ -31,9 +32,10 @@ footer{text-align:center;margin-top:16px;font-size:14px}footer a{color:var(--mut
 <form id="f">
 <h1>StreamClipper</h1>
 <p>Log in to manage your clips.</p>
-<input name="username" value="owner" autocomplete="username" hidden>
+<label for="user">Username</label>
+<input id="user" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" required autofocus aria-describedby="err">
 <label for="pw">Password</label>
-<div class="field"><input id="pw" type="password" autocomplete="current-password" required autofocus aria-describedby="err"><button id="show" type="button" aria-label="Show password">Show</button></div>
+<div class="field"><input id="pw" type="password" autocomplete="current-password" required aria-describedby="err"><button id="show" type="button" aria-label="Show password">Show</button></div>
 <label class="ck"><input id="rem" type="checkbox">Remember me for 30 days</label>
 <div id="err" role="alert"></div>
 <button id="go">Log in</button>
@@ -46,9 +48,9 @@ $('#show').onclick=e=>{const on=pw.type=='password';pw.type=on?'text':'password'
 $('#f').onsubmit=async e=>{
  e.preventDefault();$('#go').disabled=true;$('#go').textContent='Logging in...';$('#err').textContent='';
  try{
-  const r=await fetch('/api/login',{method:'POST',headers:{'X-Clipper':'1','Content-Type':'application/json'},body:JSON.stringify({password:pw.value,remember:$('#rem').checked})});
+  const r=await fetch('/api/login',{method:'POST',headers:{'X-Clipper':'1','Content-Type':'application/json'},body:JSON.stringify({username:$('#user').value,password:pw.value,remember:$('#rem').checked})});
   if(r.ok){location='/';return}
-  $('#err').textContent=r.status==401?'Wrong password. Try again.':'Something went wrong ('+r.status+')';
+  $('#err').textContent=r.status==401?'Wrong username or password. Try again.':'Something went wrong ('+r.status+')';
  }catch{$('#err').textContent="Can't reach the server. Try again."}
  $('#go').disabled=false;$('#go').textContent='Log in';pw.select();
 };

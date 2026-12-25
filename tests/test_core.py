@@ -163,13 +163,14 @@ def test_login(monkeypatch):
     assert (r.status_code, r.headers["location"]) == (303, "/login")
     assert c.get("/login").status_code == 200
     assert c.get("/api/state").status_code == 401
-    assert c.post("/api/login", json=dict(password="wrong"), headers=h).status_code == 401
-    assert c.post("/api/login", json=dict(password=main.PASSWORD)).status_code == 403
-    r = c.post("/api/login", json=dict(password=main.PASSWORD), headers=h)
+    assert c.post("/api/login", json=dict(username=main.USERNAME, password="wrong"), headers=h).status_code == 401
+    assert c.post("/api/login", json=dict(username="other", password=main.PASSWORD), headers=h).status_code == 401
+    assert c.post("/api/login", json=dict(username=main.USERNAME, password=main.PASSWORD)).status_code == 403
+    r = c.post("/api/login", json=dict(username=main.USERNAME, password=main.PASSWORD), headers=h)
     assert r.status_code == 200 and "HttpOnly" in r.headers["set-cookie"]
     assert "Max-Age" not in r.headers["set-cookie"]  # ends with the browser
     assert int(c.cookies[main.COOKIE].split(".")[0]) <= time.time() + 86400
-    r = c.post("/api/login", json=dict(password=main.PASSWORD, remember=True), headers=h)
+    r = c.post("/api/login", json=dict(username=main.USERNAME, password=main.PASSWORD, remember=True), headers=h)
     assert "Max-Age=2592000" in r.headers["set-cookie"]
     assert c.get("/").status_code == 200 and c.get("/login").status_code == 303
     r = c.get("/api/state")
